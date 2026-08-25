@@ -1,0 +1,48 @@
+name: Rollback
+
+# Vuelve a una versión anterior publicada en GHCR sin reconstruir.
+# Uso: Actions → Rollback → Run workflow → indicar tag (ej. sha-abc123def456)
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag de imagen ya publicada (ej. sha-abc123def456)"
+        required: true
+        type: string
+      environment:
+        description: "Entorno"
+        required: true
+        default: production
+        type: choice
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rollback a imagen previa
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_MODE: ${{ vars.DEPLOY_MODE || 'simulate' }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY_PATH: ${{ runner.temp }}/deploy_key
+        run: |
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          export IMAGE_REF="ghcr.io/${OWNER}/reservas:${{ inputs.image_tag }}"
+          if [ "${DEPLOY_MODE}" = "ssh" ]; then
+            printf '%s\n' "${{ secrets.SSH_KEY }}" > "$SSH_KEY_PATH"
+            chmod 600 "$SSH_KEY_PATH"
+          fi
+          chmod +x scripts/rollback.sh scripts/deploy.sh
+          ./scripts/rollback.sh

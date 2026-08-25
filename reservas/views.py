@@ -1,7 +1,7 @@
 import logging
-import os
 
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
@@ -12,19 +12,13 @@ logger = logging.getLogger(__name__)
 
 
 def healthz(request):
-    """Endpoint que usa el balanceador para saber si la app está viva."""
-    return JsonResponse({"status": "ok"})
-
-
-def debug_config(request):
-    """Nos sirve para revisar rápido cómo quedó configurado el servidor."""
-    return JsonResponse(
-        {
-            "env": dict(os.environ),
-            "pid": os.getpid(),
-            "cwd": os.getcwd(),
-        }
-    )
+    """Liveness + chequeo básico de base de datos para el balanceador."""
+    try:
+        connection.ensure_connection()
+    except Exception:
+        logger.exception("healthz: base de datos no disponible")
+        return JsonResponse({"status": "error", "db": "down"}, status=503)
+    return JsonResponse({"status": "ok", "db": "up"})
 
 
 def propiedades(request):
@@ -61,7 +55,11 @@ def reservas_de_propiedad(request, propiedad_id):
 
 @csrf_exempt
 def subir_adjunto(request, reserva_id):
-    """Sube un comprobante y lo guarda en el disco del servidor."""
+    """
+    Sube un comprobante y lo guarda en el disco del servidor.
+
+    En un siguiente paso habría que exigir auth
+    """
     if request.method != "POST":
         return HttpResponseBadRequest("Se espera POST")
 

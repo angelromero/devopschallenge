@@ -1,0 +1,113 @@
+name: CD
+
+# Build → GHCR → staging automático → producción con aprobación manual.
+# Rollback sin rebuild: workflow rollback.yml
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Entorno a desplegar"
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      sha_tag: ${{ steps.meta.outputs.sha_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Metadatos de imagen
+        id: meta
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/reservas"
+          IMAGE="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          SHA_TAG="sha-${GITHUB_SHA::12}"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=${SHA_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build y push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.sha_tag }}
+            ${{ steps.meta.outputs.image }}:main
+
+  deploy-staging:
+    needs: build-and-push
+    if: github.event_name == 'push' || inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Desplegar staging
+        env:
+          IMAGE_REF: ${{ needs.build-and-push.outputs.image }}:${{ needs.build-and-push.outputs.sha_tag }}
+          ENVIRONMENT: staging
+          DEPLOY_MODE: ${{ vars.DEPLOY_MODE }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KEY_PATH: ${{ runner.temp }}/deploy_key
+        run: |
+          export DEPLOY_MODE="${DEPLOY_MODE:-simulate}"
+          if [ "$DEPLOY_MODE" = "ssh" ]; then
+            printf '%s\n' "$SSH_KEY" > "$SSH_KEY_PATH"
+            chmod 600 "$SSH_KEY_PATH"
+          fi
+          chmod +x scripts/deploy.sh
+          ./scripts/deploy.sh
+
+  deploy-production:
+    needs: build-and-push
+    if: github.event_name == 'push' || inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    # Configurar Environment "production" con Required reviewers.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Desplegar producción (tras aprobación)
+        env:
+          IMAGE_REF: ${{ needs.build-and-push.outputs.image }}:${{ needs.build-and-push.outputs.sha_tag }}
+          ENVIRONMENT: production
+          DEPLOY_MODE: ${{ vars.DEPLOY_MODE }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KEY_PATH: ${{ runner.temp }}/deploy_key
+        run: |
+          export DEPLOY_MODE="${DEPLOY_MODE:-simulate}"
+          if [ "$DEPLOY_MODE" = "ssh" ]; then
+            printf '%s\n' "$SSH_KEY" > "$SSH_KEY_PATH"
+            chmod 600 "$SSH_KEY_PATH"
+          fi
+          chmod +x scripts/deploy.sh
+          ./scripts/deploy.sh

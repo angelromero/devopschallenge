@@ -92,3 +92,8 @@ class HealthTests(TestCase):
         respuesta = self.client.get(reverse("healthz"))
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(respuesta.json()["status"], "ok")
+        self.assertEqual(respuesta.json()["db"], "up")
+
+    def test_debug_config_ya_no_existe(self):
+        respuesta = self.client.get("/debug/config")
+        self.assertEqual(respuesta.status_code, 404)

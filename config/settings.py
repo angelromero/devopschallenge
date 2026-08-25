@@ -1,7 +1,8 @@
 """
 Configuración del proyecto.
 
-TODO (Marcela, 2024): mover esto a variables de entorno antes de pasar a prod.
+Secretos y flags sensibles vienen de variables de entorno.
+Ver .env.example y docs/SECRETOS.md.
 """
 
 import os
@@ -9,11 +10,38 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = "django-insecure-8k2#p!q9zvx4m_r7ntw&3jd6sb0hf1ue*yac5goli"
 
-DEBUG = True
+def env_bool(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
-ALLOWED_HOSTS = ["*"]
+
+SECRET_KEY = os.environ.get("SECRET_KEY")
+if not SECRET_KEY:
+    if env_bool("ALLOW_INSECURE_SECRET", False):
+        # Solo para arrancar tests locales sin .env; nunca en staging/prod.
+        SECRET_KEY = "dev-only-insecure-key-not-for-production"
+    else:
+        raise RuntimeError(
+            "SECRET_KEY no está definida. Copia .env.example a .env "
+            "o exporta SECRET_KEY antes de arrancar."
+        )
+
+DEBUG = env_bool("DEBUG", False)
+
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    if host.strip()
+]
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 
 INSTALLED_APPS = [
@@ -78,14 +106,14 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-
-# Los logs quedan en el archivo del proyecto así los revisamos cuando algo falla.
+# En contenedores conviene loguear a stdout para que el orquestador recoja los logs.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -93,11 +121,17 @@ LOGGING = {
         "simple": {"format": "{asctime} {levelname} {name} {message}", "style": "{"},
     },
     "handlers": {
-        "archivo": {
-            "class": "logging.FileHandler",
-            "filename": BASE_DIR / "logs" / "app.log",
+        "console": {
+            "class": "logging.StreamHandler",
             "formatter": "simple",
         },
     },
-    "root": {"handlers": ["archivo"], "level": "INFO"},
+    "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
 }
+
+# Endurecimiento cuando no estamos en DEBUG.
+if not DEBUG:
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", False)
+    CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", False)
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

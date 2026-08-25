@@ -6,4 +6,10 @@ venv/
 .env
 logs/*.log
 media/adjuntos/
+!media/adjuntos/.gitkeep
+staticfiles/
+backups/
+*.dump
 .DS_Store
+.ruff_cache/
+docs/evidencia/*.dump
